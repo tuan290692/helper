@@ -1702,5 +1702,17 @@ const QUESTION_BANK = [
   {
     "q": "Để kiểm tra nhiều điều kiện loại trừ nhau, ta dùng từ khóa nào sau if?",
     "a": "elif"
+  },
+  {
+    "q": "Khi xây dựng cấu hình máy tính, người thợ cần chú ý tới thông tin gì của các thiết bị?",
+    "a": "Lựa chọn linh kiện có thông số phù hợp với mục đích sử dụng"
+  },
+  {
+    "q": "Đâu KHÔNG phải là nhiệm vụ của hệ điều hành trong quản lý bộ nhớ?",
+    "a": "Chia sẻ bộ nhớ với máy tính khác."
+  },
+  {
+    "q": "Lệnh break dùng trong vòng lặp lồng nhau sẽ thoát khỏi vòng lặp nào?",
+    "a": "Chỉ vòng lặp chứa nó trực tiếp (vòng trong cùng)"
   }
 ];

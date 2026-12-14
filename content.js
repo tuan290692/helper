@@ -142,14 +142,73 @@ try {
         transition: all 0.15s ease;
     `;
 
+    // CSS nhỏ cho thanh kéo độ mờ (chấm tròn xanh, rãnh mảnh/ẩn khi trong suốt)
+    const styleId = 'eh-stealth-style';
+    if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+            #eh-opacity-range {
+                -webkit-appearance: none;
+                appearance: none;
+                width: 60px;
+                height: 14px;
+                background: transparent;
+                cursor: pointer;
+                outline: none;
+            }
+            #eh-opacity-range::-webkit-slider-runnable-track {
+                height: 3px;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, var(--eh-track-alpha, 0.25));
+            }
+            #eh-opacity-range::-webkit-slider-thumb {
+                -webkit-appearance: none;
+                appearance: none;
+                width: 11px;
+                height: 11px;
+                border-radius: 50%;
+                background: #22c55e;
+                margin-top: -4px;
+                border: none;
+                box-shadow: 0 0 4px rgba(34, 197, 94, 0.5);
+            }
+        `;
+        (document.head || document.documentElement).appendChild(st);
+    }
+
     // Opacity slider
     const opacityContainer = document.createElement('div');
     opacityContainer.style.cssText = "display:flex; align-items:center; gap: 4px;";
-    opacityContainer.innerHTML = '<span style="font-size:10px">👻</span>';
+    const ghostIcon = document.createElement('span');
+    ghostIcon.textContent = '👻';
+    ghostIcon.style.fontSize = '10px';
     const range = document.createElement('input');
-    range.type = "range"; range.min = "0.1"; range.max = "1"; range.step = "0.1"; range.value = "0.96";
-    range.style.width = "55px";
-    range.oninput = (e) => { cmd.style.opacity = e.target.value; };
+    range.id = 'eh-opacity-range';
+    range.type = "range"; range.min = "0"; range.max = "1"; range.step = "0.05"; range.value = "0.95";
+
+    function applyStealthOpacity(val) {
+        const v = Math.max(0, Math.min(1, parseFloat(val) || 0));
+        cmd.style.background = `rgba(30, 30, 30, ${(0.96 * v).toFixed(3)})`;
+        cmd.style.borderColor = `rgba(68, 68, 68, ${v.toFixed(3)})`;
+        cmd.style.boxShadow = v === 0 ? 'none' : `0 20px 50px rgba(0, 0, 0, ${(0.55 * v).toFixed(3)})`;
+
+        header.style.background = `rgba(43, 43, 43, ${v.toFixed(3)})`;
+        header.style.borderBottomColor = `rgba(68, 68, 68, ${v.toFixed(3)})`;
+
+        title.style.opacity = v;
+        modeBtn.style.opacity = v;
+        ghostIcon.style.opacity = v;
+        inputContainer.style.opacity = v;
+        output.style.opacity = v;
+
+        // Khi kéo về 0: toàn bộ UI biến mất, chỉ giữ lại chấm tròn xanh mờ mờ để kéo lại
+        range.style.setProperty('--eh-track-alpha', (0.25 * v).toFixed(3));
+        range.style.opacity = String(Math.max(v, 0.22));
+    }
+
+    range.oninput = (e) => applyStealthOpacity(e.target.value);
+    opacityContainer.appendChild(ghostIcon);
     opacityContainer.appendChild(range);
 
     controls.appendChild(modeBtn);

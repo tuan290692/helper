@@ -3,7 +3,7 @@
 // =================================================================
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 const KEY_PEPPER = 'ExamHelperStealth::AES256GCM::Portable::v1';
 const KEY_TIMEOUT_MS = 6000; // Nếu 1 key phản hồi chậm quá 6 giây (delay) -> tự chuyển sang key kế tiếp
 

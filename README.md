@@ -9,7 +9,7 @@ Extension Chrome hỗ trợ tra cứu nhanh câu hỏi trắc nghiệm theo 3 ch
 - `manifest.json` — Cấu hình Chrome Extension (Manifest V3)
 - `data.js` — Kho câu hỏi Offline (`QUESTION_BANK`)
 - `content.js` — Giao diện tìm kiếm nổi trên trang web và công tắc 3 chế độ `LOCAL` / `GEMINI` / `GROQ`
-- `background.js` — Service Worker gọi Gemini (`gemini-3.5-flash-lite`) & Groq (`llama-3.3-70b-versatile`), giải mã và xoay vòng API key
+- `background.js` — Service Worker gọi Gemini (`gemini-3.5-flash-lite`) & Groq (`openai/gpt-oss-120b`), giải mã và xoay vòng API key
 - `encrypt-key.js` — Công cụ dòng lệnh (Node.js) để mã hóa AES-256-GCM và nhúng nhiều API key Gemini / Groq vào `background.js`
 
 ---

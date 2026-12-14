@@ -1,15 +1,19 @@
 // =================================================================
-// CÔNG CỤ MÃ HÓA NHIỀU GEMINI API KEY (AES-256-GCM) VÀ NHÚNG VÀO background.js
+// CÔNG CỤ MÃ HÓA NHIỀU API KEY (GEMINI & GROQ - AES-256-GCM)
 //
 // Cách dùng:
-//   Thêm 1 hoặc nhiều key (tự loại trùng):
-//     node encrypt-key.js "KEY_1" "KEY_2" "KEY_3"
-//   Thay thế toàn bộ danh sách key cũ:
-//     node encrypt-key.js --replace "KEY_1" "KEY_2"
-//   Xem số lượng key đang nhúng (đã che):
-//     node encrypt-key.js --list
-//   Xóa hết key nhúng trong background.js:
+//   Gemini (mặc định):
+//     node encrypt-key.js "AIza_1" "AIza_2"
+//     node encrypt-key.js --replace "AIza_1" "AIza_2"
 //     node encrypt-key.js --clear
+//
+//   Groq (thêm cờ --groq):
+//     node encrypt-key.js --groq "gsk_1" "gsk_2" "gsk_3"
+//     node encrypt-key.js --groq --replace "gsk_1" "gsk_2"
+//     node encrypt-key.js --groq --clear
+//
+//   Xem danh sách cả Gemini và Groq (đã che):
+//     node encrypt-key.js --list
 // =================================================================
 
 const fs = require('fs');
@@ -19,7 +23,19 @@ const crypto = webcrypto;
 
 const KEY_PEPPER = 'ExamHelperStealth::AES256GCM::Portable::v1';
 const BG_PATH = path.join(__dirname, 'background.js');
-const ARRAY_REGEX = /const EMBEDDED_API_KEYS_ENC = \[[\s\S]*?\];/;
+
+const PROVIDERS = {
+    gemini: {
+        label: 'Gemini',
+        varName: 'EMBEDDED_API_KEYS_ENC',
+        regex: /const EMBEDDED_API_KEYS_ENC = \[[\s\S]*?\];/
+    },
+    groq: {
+        label: 'Groq',
+        varName: 'EMBEDDED_GROQ_KEYS_ENC',
+        regex: /const EMBEDDED_GROQ_KEYS_ENC = \[[\s\S]*?\];/
+    }
+};
 
 async function deriveAesKey(saltBytes) {
     const enc = new TextEncoder();
@@ -71,56 +87,86 @@ function maskKey(key) {
     return key.slice(0, 4) + '••••' + key.slice(-4);
 }
 
-function readEmbeddedList(bgContent) {
-    const match = bgContent.match(ARRAY_REGEX);
+function readEmbeddedList(bgContent, provider) {
+    const { varName, regex } = PROVIDERS[provider];
+    const match = bgContent.match(regex);
     if (!match) {
-        throw new Error('Không tìm thấy `const EMBEDDED_API_KEYS_ENC = [...];` trong background.js');
+        throw new Error(`Không tìm thấy \`const ${varName} = [...];\` trong background.js`);
     }
-    const jsonStr = match[0].replace(/^const EMBEDDED_API_KEYS_ENC =\s*/, '').replace(/;$/, '');
+    const jsonStr = match[0].replace(new RegExp(`^const ${varName} =\\s*`), '').replace(/;$/, '');
     return JSON.parse(jsonStr);
 }
 
-function writeEmbeddedList(bgContent, list) {
+function writeEmbeddedList(bgContent, provider, list) {
+    const { varName, regex } = PROVIDERS[provider];
     const formatted = JSON.stringify(list, null, 2);
-    const replacement = `const EMBEDDED_API_KEYS_ENC = ${formatted};`;
-    fs.writeFileSync(BG_PATH, bgContent.replace(ARRAY_REGEX, replacement), 'utf8');
+    const replacement = `const ${varName} = ${formatted};`;
+    const updated = bgContent.replace(regex, replacement);
+    fs.writeFileSync(BG_PATH, updated, 'utf8');
+    return updated;
+}
+
+async function listKeys(bgContent, provider) {
+    const list = readEmbeddedList(bgContent, provider);
+    console.log(`[${PROVIDERS[provider].label}] Đang có ${list.length} API key mã hóa trong background.js:`);
+    for (let i = 0; i < list.length; i++) {
+        const plain = await decryptApiKey(list[i]);
+        console.log(`  #${i + 1}: ${maskKey(plain)}`);
+    }
 }
 
 async function main() {
-    const args = process.argv.slice(2).map(a => a.trim()).filter(Boolean);
-    if (args.length === 0) {
+    const rawArgs = process.argv.slice(2).map(a => a.trim()).filter(Boolean);
+    if (rawArgs.length === 0) {
         console.log('Cách dùng:');
-        console.log('  node encrypt-key.js "KEY_1" "KEY_2" ...        (thêm key backup)');
-        console.log('  node encrypt-key.js --replace "KEY_1" "KEY_2"  (thay toàn bộ)');
-        console.log('  node encrypt-key.js --list                     (xem danh sách đã che)');
-        console.log('  node encrypt-key.js --clear                    (xóa hết key nhúng)');
+        console.log('  node encrypt-key.js "AIza_1" "AIza_2"           (thêm key Gemini)');
+        console.log('  node encrypt-key.js --groq "gsk_1" "gsk_2"      (thêm key Groq)');
+        console.log('  node encrypt-key.js --groq --replace "gsk_1"    (thay toàn bộ key Groq)');
+        console.log('  node encrypt-key.js --list                      (xem danh sách key)');
+        console.log('  node encrypt-key.js --clear / --groq --clear    (xóa hết key)');
         process.exit(1);
     }
 
-    const bgContent = fs.readFileSync(BG_PATH, 'utf8');
-    let currentList = readEmbeddedList(bgContent);
+    let provider = 'gemini';
+    let hasExplicitProvider = false;
+    let replace = false;
+    let action = 'add';
+    const newKeys = [];
 
-    if (args[0] === '--clear') {
-        writeEmbeddedList(bgContent, []);
-        console.log('✓ Đã xóa toàn bộ key nhúng trong background.js.');
-        return;
+    for (const arg of rawArgs) {
+        if (arg === '--groq') {
+            provider = 'groq';
+            hasExplicitProvider = true;
+        } else if (arg === '--gemini') {
+            provider = 'gemini';
+            hasExplicitProvider = true;
+        } else if (arg === '--replace') {
+            replace = true;
+        } else if (arg === '--clear') {
+            action = 'clear';
+        } else if (arg === '--list') {
+            action = 'list';
+        } else {
+            newKeys.push(arg);
+        }
     }
 
-    if (args[0] === '--list') {
-        console.log(`Đang có ${currentList.length} API key mã hóa trong background.js:`);
-        for (let i = 0; i < currentList.length; i++) {
-            const plain = await decryptApiKey(currentList[i]);
-            console.log(`  #${i + 1}: ${maskKey(plain)}`);
+    const bgContent = fs.readFileSync(BG_PATH, 'utf8');
+
+    if (action === 'list') {
+        if (hasExplicitProvider) {
+            await listKeys(bgContent, provider);
+        } else {
+            await listKeys(bgContent, 'gemini');
+            await listKeys(bgContent, 'groq');
         }
         return;
     }
 
-    let replace = false;
-    let newKeys = args;
-    if (args[0] === '--replace') {
-        replace = true;
-        newKeys = args.slice(1);
-        currentList = [];
+    if (action === 'clear') {
+        writeEmbeddedList(bgContent, provider, []);
+        console.log(`✓ Đã xóa toàn bộ key ${PROVIDERS[provider].label} trong background.js.`);
+        return;
     }
 
     if (newKeys.length === 0) {
@@ -128,7 +174,7 @@ async function main() {
         process.exit(1);
     }
 
-    // Giải mã các key hiện có để chống trùng lặp
+    let currentList = replace ? [] : readEmbeddedList(bgContent, provider);
     const existingPlain = new Set();
     for (const item of currentList) {
         try {
@@ -148,9 +194,10 @@ async function main() {
         added++;
     }
 
-    writeEmbeddedList(bgContent, currentList);
-    console.log(`✓ ${replace ? 'Đã thay thế' : 'Đã cập nhật'} EMBEDDED_API_KEYS_ENC trong background.js!`);
-    console.log(`  Thêm mới: ${added} | Trùng bỏ qua: ${skipped} | Tổng key dự phòng: ${currentList.length}`);
+    writeEmbeddedList(bgContent, provider, currentList);
+    const { label, varName } = PROVIDERS[provider];
+    console.log(`✓ [${label}] ${replace ? 'Đã thay thế' : 'Đã cập nhật'} ${varName} trong background.js!`);
+    console.log(`  Thêm mới: ${added} | Trùng bỏ qua: ${skipped} | Tổng key ${label}: ${currentList.length}`);
 }
 
 main().catch(err => {

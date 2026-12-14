@@ -1,5 +1,5 @@
 // =================================================================
-// LOGIC XỬ LÝ V18 - OFFLINE (EXACT PASSAGE MATCH) + ONLINE (GEMINI)
+// LOGIC XỬ LÝ V19 - 3 CHẾ ĐỘ: LOCAL (data.js) + GEMINI + GROQ
 // =================================================================
 
 // 1. Nạp dữ liệu gốc từ data.js
@@ -64,8 +64,50 @@ try {
     if (oldCmd) oldCmd.remove();
 
     // --- TRẠNG THÁI ---
-    let mode = 'offline'; // 'offline' | 'online'
-    let lastOnlineQuery = '';
+    const MODE_ORDER = ['local', 'gemini', 'groq'];
+    const MODE_CONFIG = {
+        local: {
+            label: 'LOCAL',
+            dot: '#94a3b8',
+            bg: '#333',
+            color: '#cbd5e1',
+            border: '#555',
+            arrow: '#0f0',
+            placeholder: 'Đang chờ bôi đen...'
+        },
+        gemini: {
+            label: 'GEMINI',
+            dot: '#4ade80',
+            bg: '#173823',
+            color: '#86efac',
+            border: '#2e7d47',
+            arrow: '#4ade80',
+            placeholder: 'Bôi đen toàn bộ câu hỏi + 4 đáp án (hoặc dán rồi nhấn Enter)...',
+            msgType: 'ASK_GEMINI',
+            accent: '#4ade80',
+            ansBg: 'rgba(23, 56, 35, 0.45)',
+            ansHover: 'rgba(46, 125, 71, 0.65)',
+            btnBg: '#1e7e34'
+        },
+        groq: {
+            label: 'GROQ',
+            dot: '#fb923c',
+            bg: '#3b2110',
+            color: '#fdba74',
+            border: '#9a4d1c',
+            arrow: '#fb923c',
+            placeholder: 'Bôi đen toàn bộ câu hỏi + 4 đáp án (hoặc dán rồi nhấn Enter)...',
+            msgType: 'ASK_GROQ',
+            accent: '#fb923c',
+            ansBg: 'rgba(59, 33, 16, 0.45)',
+            ansHover: 'rgba(154, 77, 28, 0.65)',
+            btnBg: '#c2591b'
+        }
+    };
+
+    let mode = 'local'; // 'local' | 'gemini' | 'groq'
+    let lastAiQuery = '';
+    let lastAiMode = '';
     let activeReqId = 0;
 
     // --- GIAO DIỆN CHÍNH ---
@@ -89,10 +131,10 @@ try {
     const controls = document.createElement('div');
     controls.style.cssText = "display: flex; align-items: center; gap: 8px;";
 
-    // Công tắc Offline / Online
+    // Công tắc 3 chế độ: Local / Gemini / Groq
     const modeBtn = document.createElement('button');
     modeBtn.type = 'button';
-    modeBtn.title = 'Chuyển chế độ Offline (data.js) / Online (Gemini API)';
+    modeBtn.title = 'Chuyển chế độ: Local (data.js) → Gemini → Groq';
     modeBtn.style.cssText = `
         display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
         border-radius: 999px; border: 1px solid #555; cursor: pointer;
@@ -155,51 +197,57 @@ try {
     document.body.appendChild(cmd);
 
     function updateModeUI() {
-        if (mode === 'online') {
-            modeBtn.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#4ade80;"></span> ONLINE (AI)';
-            modeBtn.style.background = '#173823';
-            modeBtn.style.color = '#86efac';
-            modeBtn.style.borderColor = '#2e7d47';
-            promptArrow.style.color = '#4ade80';
-            input.placeholder = 'Bôi đen toàn bộ câu hỏi + 4 đáp án (hoặc dán rồi nhấn Enter)...';
-            input.rows = 2;
-            askBtn.style.display = 'inline-block';
-        } else {
-            modeBtn.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#94a3b8;"></span> OFFLINE';
-            modeBtn.style.background = '#333';
-            modeBtn.style.color = '#cbd5e1';
-            modeBtn.style.borderColor = '#555';
-            promptArrow.style.color = '#0f0';
-            input.placeholder = 'Đang chờ bôi đen...';
+        const cfg = MODE_CONFIG[mode] || MODE_CONFIG.local;
+        modeBtn.innerHTML = `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${cfg.dot};"></span> ${cfg.label}`;
+        modeBtn.style.background = cfg.bg;
+        modeBtn.style.color = cfg.color;
+        modeBtn.style.borderColor = cfg.border;
+        promptArrow.style.color = cfg.arrow;
+        input.placeholder = cfg.placeholder;
+
+        if (mode === 'local') {
             input.rows = 1;
             askBtn.style.display = 'none';
+        } else {
+            input.rows = 2;
+            askBtn.style.display = 'inline-block';
+            askBtn.style.background = cfg.btnBg;
+        }
+    }
+
+    function runCurrentModeSearch(text, force = false) {
+        if (mode === 'local') {
+            doOfflineSearch(text);
+        } else {
+            doAiSearch(text, mode, force);
         }
     }
 
     // --- KHỞI TẠO CHẾ ĐỘ TỪ CHROME STORAGE ---
     if (chrome?.storage?.local) {
         chrome.storage.local.get(['helperMode'], (res) => {
-            if (res.helperMode === 'online' || res.helperMode === 'offline') {
-                mode = res.helperMode;
-            }
+            if (res.helperMode === 'offline') mode = 'local';
+            else if (res.helperMode === 'online') mode = 'gemini';
+            else if (MODE_ORDER.includes(res.helperMode)) mode = res.helperMode;
             updateModeUI();
         });
     } else {
         updateModeUI();
     }
 
-    // --- CÔNG TẮC OFFLINE / ONLINE ---
+    // --- CÔNG TẮC LOCAL / GEMINI / GROQ ---
     modeBtn.addEventListener('click', () => {
-        mode = mode === 'offline' ? 'online' : 'offline';
-        lastOnlineQuery = '';
+        const nextIdx = (MODE_ORDER.indexOf(mode) + 1) % MODE_ORDER.length;
+        mode = MODE_ORDER[nextIdx];
+        lastAiQuery = '';
+        lastAiMode = '';
         if (chrome?.storage?.local) {
             chrome.storage.local.set({ helperMode: mode });
         }
         updateModeUI();
         const val = input.value.trim();
         if (val) {
-            if (mode === 'offline') doOfflineSearch(val);
-            else doOnlineSearch(val);
+            runCurrentModeSearch(val);
         } else {
             output.innerHTML = '';
         }
@@ -257,7 +305,7 @@ try {
         }
 
         if (results.length === 0) {
-            output.innerHTML = '<div style="color:#666; font-style:italic;">// Không tìm thấy trong data.js (chuyển sang ONLINE để hỏi Gemini)...</div>';
+            output.innerHTML = '<div style="color:#666; font-style:italic;">// Không tìm thấy trong data.js (bấm công tắc chuyển sang GEMINI hoặc GROQ)...</div>';
             return;
         }
 
@@ -285,23 +333,25 @@ try {
         });
     }
 
-    // --- LOGIC TÌM KIẾM ONLINE (GEMINI API) ---
-    function doOnlineSearch(rawText, force = false) {
+    // --- LOGIC TÌM KIẾM ONLINE (GEMINI / GROQ API) ---
+    function doAiSearch(rawText, provider, force = false) {
         const text = String(rawText || '').trim();
         if (!text || text.length < 3) return;
-        if (!force && text === lastOnlineQuery) return;
+        if (!force && text === lastAiQuery && provider === lastAiMode) return;
 
-        lastOnlineQuery = text;
+        const cfg = MODE_CONFIG[provider] || MODE_CONFIG.gemini;
+        lastAiQuery = text;
+        lastAiMode = provider;
         const reqId = ++activeReqId;
 
-        output.innerHTML = `<div style="color:#86efac; font-size:13px;">⏳ Đang gửi câu hỏi lên Gemini...</div>`;
+        output.innerHTML = `<div style="color:${cfg.color}; font-size:13px;">⏳ Đang gửi câu hỏi lên ${cfg.label}...</div>`;
 
         if (!chrome?.runtime?.sendMessage) {
             output.innerHTML = `<div style="color:#f87171;">Lỗi: Không kết nối được background worker của extension. Hãy reload lại extension.</div>`;
             return;
         }
 
-        chrome.runtime.sendMessage({ type: 'ASK_GEMINI', text }, (response) => {
+        chrome.runtime.sendMessage({ type: cfg.msgType, text }, (response) => {
             if (reqId !== activeReqId) return;
 
             if (chrome.runtime.lastError) {
@@ -310,29 +360,29 @@ try {
             }
 
             if (!response || !response.ok) {
-                const errMsg = response?.error || 'Không nhận được phản hồi từ Gemini.';
+                const errMsg = response?.error || `Không nhận được phản hồi từ ${cfg.label}.`;
                 output.innerHTML = `<div style="color:#f87171;">⚠ ${escapeHtml(errMsg)}</div>`;
                 return;
             }
 
             const { q, a, choice, model, keySlot } = response.data;
-            const choicePrefix = choice ? `<span style="color:#4ade80; font-weight:bold; margin-right:6px;">[${escapeHtml(choice)}]</span>` : '';
+            const choicePrefix = choice ? `<span style="color:${cfg.accent}; font-weight:bold; margin-right:6px;">[${escapeHtml(choice)}]</span>` : '';
             const slotLabel = keySlot ? ` · Key #${escapeHtml(keySlot)}` : '';
 
             output.innerHTML = `
                 <div style="margin-bottom:10px; font-size:11px; color:#888;">
-                    ONLINE · ${escapeHtml(model || 'gemini')}${slotLabel}
+                    ${cfg.label} · ${escapeHtml(model || provider)}${slotLabel}
                 </div>
                 <div style="color: #9cdcfe; margin-bottom: 10px; font-size: 14px; line-height: 1.5; white-space: pre-wrap;">Q: ${escapeHtml(q)}</div>
-                <div id="eh-online-ans" style="color: #fff; background: rgba(23, 56, 35, 0.45); padding: 12px; border-left: 3px solid #4ade80; white-space: pre-wrap; font-family: 'Consolas', monospace; font-size: 14px; line-height: 1.5; cursor:pointer;" title="Click để copy đáp án">${choicePrefix}${highlightCode(a)}</div>
+                <div id="eh-online-ans" style="color: #fff; background: ${cfg.ansBg}; padding: 12px; border-left: 3px solid ${cfg.accent}; white-space: pre-wrap; font-family: 'Consolas', monospace; font-size: 14px; line-height: 1.5; cursor:pointer;" title="Click để copy đáp án">${choicePrefix}${highlightCode(a)}</div>
             `;
 
             const ansBox = output.querySelector('#eh-online-ans');
             if (ansBox) {
                 ansBox.onclick = function () {
                     navigator.clipboard.writeText(a);
-                    this.style.background = "rgba(46, 125, 71, 0.65)";
-                    setTimeout(() => this.style.background = "rgba(23, 56, 35, 0.45)", 200);
+                    this.style.background = cfg.ansHover;
+                    setTimeout(() => this.style.background = cfg.ansBg, 200);
                 };
             }
         });
@@ -340,20 +390,22 @@ try {
 
     // --- SỰ KIỆN INPUT ---
     input.addEventListener('input', (e) => {
-        if (mode === 'offline') {
+        if (mode === 'local') {
             doOfflineSearch(e.target.value);
         }
     });
 
     input.addEventListener('keydown', (e) => {
-        if (mode === 'online' && e.key === 'Enter' && !e.shiftKey) {
+        if (mode !== 'local' && e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            doOnlineSearch(input.value, true);
+            doAiSearch(input.value, mode, true);
         }
     });
 
     askBtn.addEventListener('click', () => {
-        doOnlineSearch(input.value, true);
+        if (mode !== 'local') {
+            doAiSearch(input.value, mode, true);
+        }
     });
 
     // --- TỰ ĐỘNG BẮT CHỮ KHI THẢ CHUỘT ---
@@ -364,11 +416,7 @@ try {
                 const text = window.getSelection().toString().trim();
                 if (text && text.length > 1) {
                     input.value = text;
-                    if (mode === 'offline') {
-                        doOfflineSearch(text);
-                    } else {
-                        doOnlineSearch(text);
-                    }
+                    runCurrentModeSearch(text);
                 }
             }, 50);
         }
@@ -384,8 +432,7 @@ try {
                 const text = window.getSelection().toString().trim();
                 if (text) {
                     input.value = text;
-                    if (mode === 'offline') doOfflineSearch(text);
-                    else doOnlineSearch(text);
+                    runCurrentModeSearch(text);
                 }
             } else {
                 cmd.style.display = 'none';

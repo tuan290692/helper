@@ -1,8 +1,9 @@
 // =================================================================
-// BACKGROUND SERVICE WORKER - GEMINI API + MULTI-KEY BACKUP (AES-256-GCM)
+// BACKGROUND SERVICE WORKER - GEMINI & GROQ + MULTI-KEY (AES-256-GCM)
 // =================================================================
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 const KEY_PEPPER = 'ExamHelperStealth::AES256GCM::Portable::v1';
 const KEY_TIMEOUT_MS = 6000; // Nếu 1 key phản hồi chậm quá 6 giây (delay) -> tự chuyển sang key kế tiếp
 
@@ -41,6 +42,39 @@ const EMBEDDED_API_KEYS_ENC = [
   }
 ];
 
+const EMBEDDED_GROQ_KEYS_ENC = [
+  {
+    "v": 1,
+    "salt": "Igrp/RVpbcQJoCuWMysdVA==",
+    "iv": "+fal69IX1qH8mx2A",
+    "ct": "pdGlNIJ2PZzd7Gj26OUpnXQ2+ErlsYMeEuOArbLZNP0ZyERrHck7Py9psLD7FCFyVQm7xIYcDEQVe0uStieo11NvhYI3I/ZY"
+  },
+  {
+    "v": 1,
+    "salt": "YEwDCSUMEvpKHl8vBXzG5Q==",
+    "iv": "rJudggPCyFOCWbQY",
+    "ct": "9ELUBy0xCEqlyS3mny7fKHJd1S3FvwdWXGiJ7VJv3N/iuumYVwuDAQ9SnKgNLzAOELM7V6Y4owJuX04VKH5LOrFhQl9Gqs2u"
+  },
+  {
+    "v": 1,
+    "salt": "t5sPhmcvD/LZ3hSg7kNjpQ==",
+    "iv": "Zw6rW8rJCIKTHGrw",
+    "ct": "cAhJ4O1nSdwOJtFPbikwkvgLF2G8UqaCBxl9rrh86EVvF5ueNnAAZ2yyenU33O3Y4LoswY/NMHeT/GvMt0AjV5MMLqq7Jq+M"
+  },
+  {
+    "v": 1,
+    "salt": "ovd71bkUdq63vFwn1n1fKw==",
+    "iv": "eP7Hg7F/jpXc2gue",
+    "ct": "ftx8XVOL2xIiUF4jeDJNEVl+AKsVEHFqaTNm4Db+VB3YxfXLKTLb/ZZDYTDKfPxIaTG8azF+pAFt5T7ebSLxVV/dBb9IfJMZ"
+  },
+  {
+    "v": 1,
+    "salt": "JvknsW2pGJ7yq+CN96WEGg==",
+    "iv": "4xWM9GPuf1Ynoa2f",
+    "ct": "KqZeSdYq6ZW5Wx5eL0DoIdIJoOz7ZQhbGlg7mB7SZMf27zvV5elWHpdKM7Ehzvx80Qx94BGlnGsUWSZP1ymRbK5NUrZ1idQ7"
+  }
+];
+
 const SYSTEM_PROMPT = `Bạn là trợ lý giải câu hỏi trắc nghiệm chính xác, ngắn gọn.
 Người dùng sẽ gửi đoạn văn bản quét từ màn hình gồm 1 câu hỏi và các phương án trả lời (thường là 4 đáp án A, B, C, D).
 
@@ -56,6 +90,7 @@ Lưu ý:
 - Không thêm giải thích, không thêm markdown code fence hay văn bản ngoài JSON.`;
 
 let activeKeyIndex = 0;
+let activeGroqKeyIndex = 0;
 
 // --- MÃ HÓA / GIẢI MÃ AES-256-GCM (PORTABLE GIỮA CÁC MÁY) ---
 function bytesToBase64(bytes) {
@@ -271,8 +306,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true;
     }
 
+    if (message?.type === 'ASK_GROQ') {
+        handleAskGroq(message.text)
+            .then(result => sendResponse({ ok: true, data: result }))
+            .catch(err => sendResponse({ ok: false, error: err.message || String(err) }));
+        return true;
+    }
+
     return false;
 });
+
+async function resolveEmbeddedKeys(encList) {
+    const seen = new Set();
+    const keys = [];
+    if (!Array.isArray(encList)) return keys;
+    for (const encObj of encList) {
+        try {
+            const plain = (await decryptApiKey(encObj)).trim();
+            if (plain && !seen.has(plain)) {
+                seen.add(plain);
+                keys.push({ key: plain, source: 'embedded' });
+            }
+        } catch {
+            // Bỏ qua key lỗi
+        }
+    }
+    return keys;
+}
 
 function shouldFailover(err) {
     if (!err) return false;
@@ -286,31 +346,14 @@ function shouldFailover(err) {
         lower.includes('resource_exhausted') ||
         lower.includes('api key not valid') ||
         lower.includes('api_key_invalid') ||
+        lower.includes('invalid api key') ||
         lower.includes('expired') ||
         lower.includes('permission') ||
         lower.includes('overloaded')
     );
 }
 
-async function callGeminiWithKey(apiKey, model, rawText) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-    const payload = {
-        systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT }]
-        },
-        contents: [
-            {
-                role: 'user',
-                parts: [{ text: rawText }]
-            }
-        ],
-        generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json'
-        }
-    };
-
+async function fetchJsonWithTimeout(url, payload, extraHeaders = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), KEY_TIMEOUT_MS);
 
@@ -318,7 +361,7 @@ async function callGeminiWithKey(apiKey, model, rawText) {
     try {
         res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...extraHeaders },
             body: JSON.stringify(payload),
             signal: controller.signal
         });
@@ -343,15 +386,11 @@ async function callGeminiWithKey(apiKey, model, rawText) {
         err.status = res.status;
         throw err;
     }
+    return json;
+}
 
-    const text = json?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
-    if (!text) {
-        const err = new Error('Gemini không trả về nội dung.');
-        err.status = 500;
-        throw err;
-    }
-
-    const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+function parseAiResponse(text, rawText, model) {
+    const cleaned = String(text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
     try {
         const parsed = JSON.parse(cleaned);
         return {
@@ -370,16 +409,61 @@ async function callGeminiWithKey(apiKey, model, rawText) {
     }
 }
 
-async function handleAskGemini(rawText) {
-    const { keys } = await resolveAllApiKeys();
-    const model = DEFAULT_MODEL;
+async function callGeminiWithKey(apiKey, model, rawText) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const payload = {
+        systemInstruction: {
+            parts: [{ text: SYSTEM_PROMPT }]
+        },
+        contents: [
+            {
+                role: 'user',
+                parts: [{ text: rawText }]
+            }
+        ],
+        generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json'
+        }
+    };
 
-    if (keys.length === 0) {
-        throw new Error('Chưa cấu hình Gemini API Key. Hãy chạy encrypt-key.js hoặc nhập trong ⚙.');
+    const json = await fetchJsonWithTimeout(url, payload);
+    const text = json?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+    if (!text) {
+        const err = new Error('Gemini không trả về nội dung.');
+        err.status = 500;
+        throw err;
     }
+    return parseAiResponse(text, rawText, model);
+}
 
+async function callGroqWithKey(apiKey, model, rawText) {
+    const url = 'https://api.groq.com/openai/v1/chat/completions';
+    const payload = {
+        model,
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: rawText }
+        ]
+    };
+
+    const json = await fetchJsonWithTimeout(url, payload, {
+        Authorization: `Bearer ${apiKey}`
+    });
+    const text = json?.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+        const err = new Error('Groq không trả về nội dung.');
+        err.status = 500;
+        throw err;
+    }
+    return parseAiResponse(text, rawText, model);
+}
+
+async function runWithKeyFailover(providerLabel, keys, getStartIndex, setActiveIndex, callFn) {
     const total = keys.length;
-    const startIdx = activeKeyIndex % total;
+    const startIdx = getStartIndex() % total;
     let lastError = null;
     let triedAll = false;
 
@@ -387,8 +471,8 @@ async function handleAskGemini(rawText) {
         const idx = (startIdx + attempt) % total;
         const { key } = keys[idx];
         try {
-            const result = await callGeminiWithKey(key, model, rawText);
-            activeKeyIndex = idx; // giữ nguyên key này cho câu tiếp theo cho đến khi bị delay/lỗi
+            const result = await callFn(key);
+            setActiveIndex(idx);
             return {
                 ...result,
                 keySlot: `${idx + 1}/${total}`
@@ -396,7 +480,7 @@ async function handleAskGemini(rawText) {
         } catch (err) {
             lastError = err;
             if (attempt < total - 1 && shouldFailover(err)) {
-                console.warn(`ExamHelper: Key #${idx + 1}/${total} lỗi/delay (${err.status || ''} ${err.message}), chuyển sang Key #${((idx + 1) % total) + 1}/${total}...`);
+                console.warn(`ExamHelper (${providerLabel}): Key #${idx + 1}/${total} lỗi/delay (${err.status || ''} ${err.message}), chuyển sang Key #${((idx + 1) % total) + 1}/${total}...`);
                 continue;
             }
             if (attempt === total - 1 && shouldFailover(err)) {
@@ -407,7 +491,35 @@ async function handleAskGemini(rawText) {
     }
 
     if (triedAll && total > 1) {
-        throw new Error(`Tất cả ${total} API key đều lỗi/delay. Lỗi cuối: ${lastError?.message || 'Unknown'}`);
+        throw new Error(`Tất cả ${total} ${providerLabel} API key đều lỗi/delay. Lỗi cuối: ${lastError?.message || 'Unknown'}`);
     }
-    throw new Error(`Gemini API lỗi: ${lastError?.message || 'Unknown'}`);
+    throw new Error(`${providerLabel} API lỗi: ${lastError?.message || 'Unknown'}`);
+}
+
+async function handleAskGemini(rawText) {
+    const { keys } = await resolveAllApiKeys();
+    if (keys.length === 0) {
+        throw new Error('Chưa cấu hình Gemini API Key. Hãy chạy encrypt-key.js.');
+    }
+    return runWithKeyFailover(
+        'Gemini',
+        keys,
+        () => activeKeyIndex,
+        (idx) => { activeKeyIndex = idx; },
+        (key) => callGeminiWithKey(key, DEFAULT_MODEL, rawText)
+    );
+}
+
+async function handleAskGroq(rawText) {
+    const keys = await resolveEmbeddedKeys(EMBEDDED_GROQ_KEYS_ENC);
+    if (keys.length === 0) {
+        throw new Error('Chưa cấu hình Groq API Key. Hãy chạy: node encrypt-key.js --groq "gsk_..."');
+    }
+    return runWithKeyFailover(
+        'Groq',
+        keys,
+        () => activeGroqKeyIndex,
+        (idx) => { activeGroqKeyIndex = idx; },
+        (key) => callGroqWithKey(key, DEFAULT_GROQ_MODEL, rawText)
+    );
 }

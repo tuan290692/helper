@@ -34,6 +34,11 @@ const PROVIDERS = {
         label: 'Groq',
         varName: 'EMBEDDED_GROQ_KEYS_ENC',
         regex: /const EMBEDDED_GROQ_KEYS_ENC = \[[\s\S]*?\];/
+    },
+    openrouter: {
+        label: 'OpenRouter',
+        varName: 'EMBEDDED_OPENROUTER_KEYS_ENC',
+        regex: /const EMBEDDED_OPENROUTER_KEYS_ENC = \[[\s\S]*?\];/
     }
 };
 
@@ -119,11 +124,12 @@ async function main() {
     const rawArgs = process.argv.slice(2).map(a => a.trim()).filter(Boolean);
     if (rawArgs.length === 0) {
         console.log('Cách dùng:');
-        console.log('  node encrypt-key.js "AIza_1" "AIza_2"           (thêm key Gemini)');
-        console.log('  node encrypt-key.js --groq "gsk_1" "gsk_2"      (thêm key Groq)');
-        console.log('  node encrypt-key.js --groq --replace "gsk_1"    (thay toàn bộ key Groq)');
-        console.log('  node encrypt-key.js --list                      (xem danh sách key)');
-        console.log('  node encrypt-key.js --clear / --groq --clear    (xóa hết key)');
+        console.log('  node encrypt-key.js "AIza_1" "AIza_2"                  (thêm key Gemini)');
+        console.log('  node encrypt-key.js --groq "gsk_1" "gsk_2"             (thêm key Groq)');
+        console.log('  node encrypt-key.js --openrouter "sk-or-1" "sk-or-2"   (thêm key OpenRouter)');
+        console.log('  node encrypt-key.js --openrouter --replace "sk-or-1"   (thay toàn bộ key OpenRouter)');
+        console.log('  node encrypt-key.js --list                             (xem danh sách key)');
+        console.log('  node encrypt-key.js --clear / --groq --clear / --openrouter --clear');
         process.exit(1);
     }
 
@@ -136,6 +142,9 @@ async function main() {
     for (const arg of rawArgs) {
         if (arg === '--groq') {
             provider = 'groq';
+            hasExplicitProvider = true;
+        } else if (arg === '--openrouter') {
+            provider = 'openrouter';
             hasExplicitProvider = true;
         } else if (arg === '--gemini') {
             provider = 'gemini';
@@ -159,6 +168,7 @@ async function main() {
         } else {
             await listKeys(bgContent, 'gemini');
             await listKeys(bgContent, 'groq');
+            await listKeys(bgContent, 'openrouter');
         }
         return;
     }

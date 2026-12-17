@@ -64,7 +64,7 @@ try {
     if (oldCmd) oldCmd.remove();
 
     // --- TRẠNG THÁI ---
-    const MODE_ORDER = ['local', 'gemini', 'groq'];
+    const MODE_ORDER = ['local', 'gemini', 'groq', 'openrouter'];
     const MODE_CONFIG = {
         local: {
             label: 'LOCAL',
@@ -102,6 +102,20 @@ try {
             ansBg: 'rgba(59, 33, 16, 0.45)',
             ansHover: 'rgba(154, 77, 28, 0.65)',
             btnBg: '#c2591b'
+        },
+        openrouter: {
+            label: 'OPENROUTER',
+            dot: '#c084fc',
+            bg: '#2e1640',
+            color: '#d8b4fe',
+            border: '#7e3cb0',
+            arrow: '#c084fc',
+            placeholder: 'Bôi đen toàn bộ câu hỏi + 4 đáp án (hoặc dán rồi nhấn Enter)...',
+            msgType: 'ASK_OPENROUTER',
+            accent: '#c084fc',
+            ansBg: 'rgba(46, 22, 64, 0.48)',
+            ansHover: 'rgba(126, 60, 176, 0.65)',
+            btnBg: '#7e3cb0'
         }
     };
 
@@ -131,10 +145,10 @@ try {
     const controls = document.createElement('div');
     controls.style.cssText = "display: flex; align-items: center; gap: 8px;";
 
-    // Công tắc 3 chế độ: Local / Gemini / Groq
+    // Công tắc 4 chế độ: Local / Gemini / Groq / OpenRouter
     const modeBtn = document.createElement('button');
     modeBtn.type = 'button';
-    modeBtn.title = 'Chuyển chế độ: Local (data.js) → Gemini → Groq';
+    modeBtn.title = 'Chuyển chế độ: Local (data.js) → Gemini → Groq → OpenRouter';
     modeBtn.style.cssText = `
         display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
         border-radius: 999px; border: 1px solid #555; cursor: pointer;

@@ -4,6 +4,7 @@
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
+const DEFAULT_OPENROUTER_MODEL = 'openrouter/free';
 const KEY_PEPPER = 'ExamHelperStealth::AES256GCM::Portable::v1';
 const KEY_TIMEOUT_MS = 6000; // Nếu 1 key phản hồi chậm quá 6 giây (delay) -> tự chuyển sang key kế tiếp
 
@@ -45,33 +46,30 @@ const EMBEDDED_API_KEYS_ENC = [
 const EMBEDDED_GROQ_KEYS_ENC = [
   {
     "v": 1,
-    "salt": "Igrp/RVpbcQJoCuWMysdVA==",
-    "iv": "+fal69IX1qH8mx2A",
-    "ct": "pdGlNIJ2PZzd7Gj26OUpnXQ2+ErlsYMeEuOArbLZNP0ZyERrHck7Py9psLD7FCFyVQm7xIYcDEQVe0uStieo11NvhYI3I/ZY"
-  },
-  {
-    "v": 1,
     "salt": "YEwDCSUMEvpKHl8vBXzG5Q==",
     "iv": "rJudggPCyFOCWbQY",
     "ct": "9ELUBy0xCEqlyS3mny7fKHJd1S3FvwdWXGiJ7VJv3N/iuumYVwuDAQ9SnKgNLzAOELM7V6Y4owJuX04VKH5LOrFhQl9Gqs2u"
+  }
+];
+
+const EMBEDDED_OPENROUTER_KEYS_ENC = [
+  {
+    "v": 1,
+    "salt": "X6mmJth7PJk8HXZf2+9A+w==",
+    "iv": "FWuVOI+QRjcVTMek",
+    "ct": "GUXvxREZYu7XWYtZ516JAssKU8/hju+d7WvC5fQX03By4i14BwFD2gG7t0a7Z03oOPZwDjvunGQdWsIsXJJTS/rOXPUOFA9/u9w5MPf7M/txgPaClF8gkW0="
   },
   {
     "v": 1,
-    "salt": "t5sPhmcvD/LZ3hSg7kNjpQ==",
-    "iv": "Zw6rW8rJCIKTHGrw",
-    "ct": "cAhJ4O1nSdwOJtFPbikwkvgLF2G8UqaCBxl9rrh86EVvF5ueNnAAZ2yyenU33O3Y4LoswY/NMHeT/GvMt0AjV5MMLqq7Jq+M"
+    "salt": "9k+IaFyeamCOFPgEFj/xxQ==",
+    "iv": "qwcLxWSD4lQiKW8U",
+    "ct": "51aAu/KyBWx6HjkqlCumCmokZWS27CLPuL7CwoGtafEqt/s4Uq7XGtTnOti/QA/iVWZetgcp4jmZM2ICGQP2aK2LFTrUasbrcBh21xq4nmafX8+uUteNCIU="
   },
   {
     "v": 1,
-    "salt": "ovd71bkUdq63vFwn1n1fKw==",
-    "iv": "eP7Hg7F/jpXc2gue",
-    "ct": "ftx8XVOL2xIiUF4jeDJNEVl+AKsVEHFqaTNm4Db+VB3YxfXLKTLb/ZZDYTDKfPxIaTG8azF+pAFt5T7ebSLxVV/dBb9IfJMZ"
-  },
-  {
-    "v": 1,
-    "salt": "JvknsW2pGJ7yq+CN96WEGg==",
-    "iv": "4xWM9GPuf1Ynoa2f",
-    "ct": "KqZeSdYq6ZW5Wx5eL0DoIdIJoOz7ZQhbGlg7mB7SZMf27zvV5elWHpdKM7Ehzvx80Qx94BGlnGsUWSZP1ymRbK5NUrZ1idQ7"
+    "salt": "7/EDNiW9v8sURHUroJvZ7Q==",
+    "iv": "NAaW5iz3f4AR5uX5",
+    "ct": "jhcK8WflzBHnCC6rRO/qTKr8qyZrqfgUEy9VORde3lra9EpNFTHi5Partuo3IG59+5PsapJSvaE0e2i8AVV8HLODqLDFl0bhXmQNIhhkkGqzOIVb7J2eCRQ="
   }
 ];
 
@@ -91,6 +89,7 @@ Lưu ý:
 
 let activeKeyIndex = 0;
 let activeGroqKeyIndex = 0;
+let activeOpenRouterKeyIndex = 0;
 
 // --- MÃ HÓA / GIẢI MÃ AES-256-GCM (PORTABLE GIỮA CÁC MÁY) ---
 function bytesToBase64(bytes) {
@@ -313,6 +312,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true;
     }
 
+    if (message?.type === 'ASK_OPENROUTER') {
+        handleAskOpenRouter(message.text)
+            .then(result => sendResponse({ ok: true, data: result }))
+            .catch(err => sendResponse({ ok: false, error: err.message || String(err) }));
+        return true;
+    }
+
     return false;
 });
 
@@ -349,7 +355,11 @@ function shouldFailover(err) {
         lower.includes('invalid api key') ||
         lower.includes('expired') ||
         lower.includes('permission') ||
-        lower.includes('overloaded')
+        lower.includes('overloaded') ||
+        lower.includes('restricted') ||
+        lower.includes('suspended') ||
+        lower.includes('deactivated') ||
+        lower.includes('blocked')
     );
 }
 
@@ -437,28 +447,30 @@ async function callGeminiWithKey(apiKey, model, rawText) {
     return parseAiResponse(text, rawText, model);
 }
 
-async function callGroqWithKey(apiKey, model, rawText) {
-    const url = 'https://api.groq.com/openai/v1/chat/completions';
+async function callOpenAiCompatWithKey(url, providerLabel, apiKey, model, rawText, useJsonMode = true, extraHeaders = {}) {
     const payload = {
         model,
         temperature: 0.1,
-        response_format: { type: 'json_object' },
         messages: [
             { role: 'system', content: SYSTEM_PROMPT },
             { role: 'user', content: rawText }
         ]
     };
+    if (useJsonMode) {
+        payload.response_format = { type: 'json_object' };
+    }
 
     const json = await fetchJsonWithTimeout(url, payload, {
-        Authorization: `Bearer ${apiKey}`
+        Authorization: `Bearer ${apiKey}`,
+        ...extraHeaders
     });
     const text = json?.choices?.[0]?.message?.content?.trim();
     if (!text) {
-        const err = new Error('Groq không trả về nội dung.');
+        const err = new Error(`${providerLabel} không trả về nội dung.`);
         err.status = 500;
         throw err;
     }
-    return parseAiResponse(text, rawText, model);
+    return parseAiResponse(text, rawText, json?.model || model);
 }
 
 async function runWithKeyFailover(providerLabel, keys, getStartIndex, setActiveIndex, callFn) {
@@ -520,6 +532,28 @@ async function handleAskGroq(rawText) {
         keys,
         () => activeGroqKeyIndex,
         (idx) => { activeGroqKeyIndex = idx; },
-        (key) => callGroqWithKey(key, DEFAULT_GROQ_MODEL, rawText)
+        (key) => callOpenAiCompatWithKey('https://api.groq.com/openai/v1/chat/completions', 'Groq', key, DEFAULT_GROQ_MODEL, rawText)
+    );
+}
+
+async function handleAskOpenRouter(rawText) {
+    const keys = await resolveEmbeddedKeys(EMBEDDED_OPENROUTER_KEYS_ENC);
+    if (keys.length === 0) {
+        throw new Error('Chưa cấu hình OpenRouter API Key. Hãy chạy: node encrypt-key.js --openrouter "sk-or-..."');
+    }
+    return runWithKeyFailover(
+        'OpenRouter',
+        keys,
+        () => activeOpenRouterKeyIndex,
+        (idx) => { activeOpenRouterKeyIndex = idx; },
+        (key) => callOpenAiCompatWithKey(
+            'https://openrouter.ai/api/v1/chat/completions',
+            'OpenRouter',
+            key,
+            DEFAULT_OPENROUTER_MODEL,
+            rawText,
+            false,
+            { 'X-Title': 'Exam Helper' }
+        )
     );
 }

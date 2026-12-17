@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Exam Helper Stealth",
-  "version": "1.5",
+  "version": "1.6",
   "permissions": ["storage"],
   "host_permissions": [
     "https://generativelanguage.googleapis.com/*",
-    "https://api.groq.com/*"
+    "https://api.groq.com/*",
+    "https://openrouter.ai/*"
   ],
   "background": {
     "service_worker": "background.js"

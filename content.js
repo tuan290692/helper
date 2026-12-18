@@ -163,29 +163,42 @@ try {
         st.id = styleId;
         st.textContent = `
             #eh-opacity-range {
-                -webkit-appearance: none;
-                appearance: none;
-                width: 60px;
-                height: 14px;
-                background: transparent;
-                cursor: pointer;
-                outline: none;
+                -webkit-appearance: none !important;
+                appearance: none !important;
+                width: 64px !important;
+                min-width: 64px !important;
+                max-width: 64px !important;
+                height: 14px !important;
+                min-height: 14px !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border: none !important;
+                border-radius: 0 !important;
+                box-shadow: none !important;
+                background: transparent !important;
+                box-sizing: border-box !important;
+                cursor: pointer !important;
+                outline: none !important;
+                vertical-align: middle !important;
+                flex-shrink: 0 !important;
             }
             #eh-opacity-range::-webkit-slider-runnable-track {
-                height: 3px;
-                border-radius: 999px;
-                background: rgba(255, 255, 255, var(--eh-track-alpha, 0.25));
+                height: 3px !important;
+                border: none !important;
+                border-radius: 999px !important;
+                background: rgba(255, 255, 255, var(--eh-track-alpha, 0.25)) !important;
             }
             #eh-opacity-range::-webkit-slider-thumb {
-                -webkit-appearance: none;
-                appearance: none;
-                width: 11px;
-                height: 11px;
-                border-radius: 50%;
-                background: #22c55e;
-                margin-top: -4px;
-                border: none;
-                box-shadow: 0 0 4px rgba(34, 197, 94, 0.5);
+                -webkit-appearance: none !important;
+                appearance: none !important;
+                width: 11px !important;
+                height: 11px !important;
+                border-radius: 50% !important;
+                background: #22c55e !important;
+                margin-top: -4px !important;
+                padding: 0 !important;
+                border: none !important;
+                box-shadow: 0 0 4px rgba(34, 197, 94, 0.5) !important;
             }
         `;
         (document.head || document.documentElement).appendChild(st);
